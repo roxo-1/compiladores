@@ -778,7 +778,6 @@ static void registrarUsoDeVariavel(void) {
 
 int casaToken(TokenNome tipoEsperado){
     if (tokenAtual.type == tipoEsperado){
-        registrarUsoDeVariavel();
         nextToken();
         return 1;
     } else {
@@ -939,6 +938,7 @@ void operando() {
             erroSintatico("Esperado ')' ao fechar expressao.");
         }
     } else if (tokenAtual.type == TOKEN_ID) {
+        registrarUsoDeVariavel();
         variavel();
         if (ehDelimitador(abreParenteses)) {   // id(args): chamada de funcao
             chamadaResto();
@@ -1256,8 +1256,10 @@ void retorno() {
     if (tokenAtual.type == TOKEN_BOOLEANO) {
         nextToken();
     } else {
+        registrarUsoDeVariavel();
         casaToken(TOKEN_ID);
         operacaoAritmetica();
+        registrarUsoDeVariavel();
         casaToken(TOKEN_ID);
     }
 }
