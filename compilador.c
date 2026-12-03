@@ -587,6 +587,7 @@ void registrarIdsParaDeclaracao(const char *nome) {
     }
 }
 
+// TODO - Organizacao da analise: conferir no enunciado se as etapas devem ser separadas. A professora observou que as verificacoes semanticas ocorrem durante a analise sintatica.
 void aplicarTipoNasVariaveisDeclaradas(const char *tipo) {
     for (int i = 0; i < qtdIdsDeclaracao; i++) {
         TNo *noAtual = tabelaSimbolos;
@@ -607,6 +608,7 @@ void aplicarTipoNasVariaveisDeclaradas(const char *tipo) {
     qtdIdsDeclaracao = 0; 
 }
 
+// TODO - Semantico-VariavelNaoUsada-z (prioridade): distinguir variavel declarada e nunca usada de variavel nao declarada. Registrar usos e verificar as declaracoes ao concluir a analise. O diagnostico deve identificar z como declarada e nao utilizada.
 void verificarVariavelDeclarada(const char *nome) {
     TNo *noAtual = tabelaSimbolos;
     while (noAtual != NULL) {
@@ -887,6 +889,7 @@ int ehOperador() {
 }
 
 // chamada: '(' (expressao (',' expressao)*)? ')'   (o id ja foi consumido)
+// TODO - Semantico-QuantidadeParametros: a professora nao conseguiu testar. Verificar se a quantidade de argumentos da chamada corresponde a declaracao da rotina.
 void chamadaResto() {
     if (ehDelimitador(abreParenteses)) {
         nextToken();
@@ -1226,6 +1229,7 @@ void repeticaoEnquanto() {
 }
 
 // [X] retorno -> retorne expressao
+// TODO - Semantico-RetornoFuncao: a professora nao conseguiu testar. Conferir as expressoes aceitas por retorne e o tipo retornado em relacao ao tipo declarado da funcao.
 void retorno() {
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "retorne") == 0) {
         nextToken(); // consome 'retorne'
@@ -1559,6 +1563,7 @@ void idLista() {
 [X] Abortar imediatamente a execucao do programa (exit) apos identificar o erro.
 */
 // mostra o token encontrado (o item 7 pede o token incorreto)
+// TODO - ErroSintatico17 (prioridade): repetir o teste original e conferir token, linha e encerramento. O caso recebeu OK; esclarecer o criterio do zero no sintatico antes de alterar a regra.
 void erroSintatico(const char *msg){
     const char *nomeTipo;
     switch (tokenAtual.type) {
@@ -1597,6 +1602,7 @@ void erroSintatico(const char *msg){
 */
 
 //FUNÇÃO INICIAL PARA CONSEGUIR TESTAR/RODAR DEPOIS
+// TODO - CodigoMepa (prioridade): reproduzir o falso erro com a entrada original da professora. Identificar a primeira regra que rejeita um trecho valido e comparar com a gramatica.
 void analisadorSintatico(FILE *arq) {
     iniciarAnalisador(arq);
 
@@ -1624,6 +1630,7 @@ ETAPA 5 - GERAÇÃO DE CÓDIGO INTERMEDIÁRIO
 */
 //foi utilizado inteligência artificial para compreender o enunciado (apenas a parte de geração de código)
 //uso de ia para ajudar na compreensão na lógica exigida no geradorCodigoIntermediario
+// TODO - MEPA: apos o teste valido passar pelo sintatico, verificar as instrucoes geradas para constantes, variaveis e operacoes. Executar a saida no MEPA e conferir o resultado.
 void geradorCodigoIntermediario(const char *instrucao, const char *argumento){
     if(saida_mepa !=NULL){
         if(argumento != NULL){
