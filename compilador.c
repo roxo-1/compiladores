@@ -89,6 +89,8 @@ typedef struct _TNo {
     int endereco;
     char tipo [7];
     char tipoSemantico[15]; // Armazena inteiro, real, caractere, logico
+    bool usada;
+    int linhaDeclaracao;
     bool declarada;         // Marca se passou pelo bloco var
     struct _TNo *prox;
 } TNo;
@@ -100,6 +102,7 @@ int qtdIdsDeclaracao = 0;
 
 typedef struct {
     TokenNome type; //Nome do token
+    bool textoEntreAspas;
     int line; // Para tratamento de erros
 
     union{
@@ -228,7 +231,7 @@ int lerCaractere() {
 
 //Limpeza de Entrada
 Token proximoToken() {
-    Token token;
+    Token token = {0};
     int c;
 
     while ((c = lerCaractere()) != EOF) {
@@ -345,6 +348,7 @@ Token proximoToken() {
 
         lexema[i] = '\0';
         token.type = TOKEN_ID;
+        token.textoEntreAspas = true;
         // char type2[10]; 
         // strcpy(type2, "TOKEN_ID");
         token.attribute.table_index = inserirTabelaSimbolos(lexema);
@@ -546,6 +550,8 @@ TNo* inserirTabelaSimbolos(const char *lexema) {
 
     strcpy(novoNo->tipoSemantico, "INDEFINIDO");
     novoNo->declarada = false;
+    novoNo->usada = false;
+    novoNo->linhaDeclaracao = 0;
 
     novoNo->prox = NULL;    
     if (tabelaSimbolos == NULL) {
@@ -581,8 +587,9 @@ void imprimirTabelaSimbolos(FILE *saida) {
     }
 }
 
-void registrarIdsParaDeclaracao(const char *nome) {
+void registrarIdsParaDeclaracao(Token token, const char *nome) {
     if (qtdIdsDeclaracao < MAX_VAR_DECL) {
+        token.attribute.table_index->linhaDeclaracao = token.line;
         strcpy(bufferIdsDeclaracao[qtdIdsDeclaracao++], nome);
     }
 }
@@ -608,7 +615,7 @@ void aplicarTipoNasVariaveisDeclaradas(const char *tipo) {
     qtdIdsDeclaracao = 0; 
 }
 
-// TODO - Semantico-VariavelNaoUsada-z (prioridade): distinguir variavel declarada e nunca usada de variavel nao declarada. Registrar usos e verificar as declaracoes ao concluir a analise. O diagnostico deve identificar z como declarada e nao utilizada.
+// TODO [x] - Semantico-VariavelNaoUsada-z (prioridade): distinguir variavel declarada e nunca usada de variavel nao declarada. Registrar usos e verificar as declaracoes ao concluir a analise. O diagnostico deve identificar z como declarada e nao utilizada.
 void verificarVariavelDeclarada(const char *nome) {
     TNo *noAtual = tabelaSimbolos;
     while (noAtual != NULL) {
@@ -763,8 +770,15 @@ void nextToken(void) {
 [X] Criar uma funcao que confere se o token atual e um delimitador ou operador especifico (ex: '(', ')', ':', ',').
 */
 //OLHA SE É O TOKEN ATUAL É O TIPO ESPERADO
+static void registrarUsoDeVariavel(void) {
+    if (tokenAtual.type == TOKEN_ID && !tokenAtual.textoEntreAspas) {
+        tokenAtual.attribute.table_index->usada = true;
+    }
+}
+
 int casaToken(TokenNome tipoEsperado){
     if (tokenAtual.type == tipoEsperado){
+        registrarUsoDeVariavel();
         nextToken();
         return 1;
     } else {
@@ -952,6 +966,7 @@ void expressao(){
 // Operando de condicao do relatorio: (id | inteiro | real)
 void operandoSimples() {
     if (tokenAtual.type == TOKEN_ID) {
+        registrarUsoDeVariavel();
         verificarVariavelDeclarada(lexemaAtual); // Validação Semântica
         nextToken();
     } else if (tokenAtual.type == TOKEN_NUM_INT || tokenAtual.type == TOKEN_NUM_FLOAT) {
@@ -1539,7 +1554,7 @@ void algoritmo() {
 void idLista() {
     // Reconhece o primeiro identificador
     if (tokenAtual.type == TOKEN_ID) {
-        registrarIdsParaDeclaracao(lexemaAtual); // Validação Semântica
+        registrarIdsParaDeclaracao(tokenAtual, lexemaAtual); // Validação Semântica
         nextToken();
     } else {
         erroSintatico("Esperado identificador na lista de variaveis.");
@@ -1549,7 +1564,7 @@ void idLista() {
     while (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == virgula) {
         nextToken(); // consome ','
         if (tokenAtual.type == TOKEN_ID) {
-            registrarIdsParaDeclaracao(lexemaAtual); // Validação Semântica
+            registrarIdsParaDeclaracao(tokenAtual, lexemaAtual); // Validação Semântica
             nextToken(); // consome o próximo ID
         } else {
             erroSintatico("Esperado identificador apos ',' na lista de variaveis.");
@@ -1618,6 +1633,15 @@ void analisadorSintatico(FILE *arq) {
     //     printf("[Parser Lookahead] Linha %d | Type: %d\n", tokenAtual.line, tokenAtual.type);
     //     nextToken();
     // }
+
+    for (TNo *simbolo = tabelaSimbolos; simbolo != NULL; simbolo = simbolo->prox) {
+        if (simbolo->declarada && !simbolo->usada) {
+            fprintf(stderr, "ERRO SEMÂNTICO na linha %d: Variável '%s' declarada e não utilizada.\n",
+                    simbolo->linhaDeclaracao, simbolo->ID);
+            fecharAnalisador();
+            exit(1);
+        }
+    }
 
     fecharAnalisador();
     printf("compilou\n");
