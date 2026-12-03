@@ -1007,11 +1007,14 @@ int ehDelimitador(Delimitadores d) {
 // [X] variavel -> id ('[' expressao ']')?
 void variavel() {
     char nomeVar[MAX_LEXEMA];
+    int ehTextoEntreAspas = tokenAtual.textoEntreAspas;
     strcpy(nomeVar, lexemaAtual); // Guarda o identificador atual
 
     casaToken(TOKEN_ID);
     
-    verificarVariavelDeclarada(nomeVar); // Validação Semântica
+    if (!ehTextoEntreAspas) {
+        verificarVariavelDeclarada(nomeVar); // Validação Semântica
+    }
 
     if (ehDelimitador(abreColchetes)) {
         nextToken(); // consome '['
