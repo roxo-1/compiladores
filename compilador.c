@@ -92,6 +92,7 @@ typedef struct _TNo {
     bool usada;
     int linhaDeclaracao;
     bool declarada;         // Marca se passou pelo bloco var
+    bool ehFuncao; // Marca se o identificador foi declarado como função
     struct _TNo *prox;
 } TNo;
 
@@ -550,6 +551,7 @@ TNo* inserirTabelaSimbolos(const char *lexema) {
 
     strcpy(novoNo->tipoSemantico, "INDEFINIDO");
     novoNo->declarada = false;
+    novoNo->ehFuncao = false;
     novoNo->usada = false;
     novoNo->linhaDeclaracao = 0;
 
@@ -1010,9 +1012,13 @@ void variavel() {
     int ehTextoEntreAspas = tokenAtual.textoEntreAspas;
     strcpy(nomeVar, lexemaAtual); // Guarda o identificador atual
 
+    // Guarda o símbolo antes de avançar para o próximo token
+    TNo *simbolo = tokenAtual.attribute.table_index;
     casaToken(TOKEN_ID);
-    
-    if (!ehTextoEntreAspas) {
+
+    // Verifica a declaração quando o identificador é usado como variável
+    if (!ehTextoEntreAspas &&
+        !(simbolo->ehFuncao && ehDelimitador(abreParenteses))) {
         verificarVariavelDeclarada(nomeVar); // Validação Semântica
     }
 
@@ -1434,6 +1440,12 @@ void procedimento() {
 //Funções: funcao id abreParenteses (id doisPontos tipo | virgula)+ fechaParenteses doisPontos tipo inicio codigo fimfuncao
 void funcao() {
     consumirKeyword("funcao"); // confere a palavra exata
+    
+    // Marca o identificador como nome de função na tabela de símbolos
+    if (tokenAtual.type == TOKEN_ID) {
+        tokenAtual.attribute.table_index->ehFuncao = true;
+    }
+
     consumir(TOKEN_ID);      // id da função
 
     // abreParenteses
@@ -1583,7 +1595,7 @@ void idLista() {
 [X] Abortar imediatamente a execucao do programa (exit) apos identificar o erro.
 */
 // mostra o token encontrado (o item 7 pede o token incorreto)
-// TODO - ErroSintatico17 (prioridade): repetir o teste original e conferir token, linha e encerramento. O caso recebeu OK; esclarecer o criterio do zero no sintatico antes de alterar a regra.
+// TODO [x] - ErroSintatico17 (prioridade): repetir o teste original e conferir token, linha e encerramento. O caso recebeu OK; esclarecer o criterio do zero no sintatico antes de alterar a regra.
 void erroSintatico(const char *msg){
     const char *nomeTipo;
     switch (tokenAtual.type) {
