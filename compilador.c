@@ -125,7 +125,7 @@ typedef struct {
 
 void erroSintatico(const char *msg); 
 void nextToken(); 
-void expressao(); 
+const char *expressao(void);
 void expressaoRelacional(); 
 void expressaoAritmetica(); 
 void termo(); 
@@ -153,7 +153,7 @@ void algoritmo();
 void declaracao();
 void codigo();
 // prototipos das funcoes novas
-void operando();
+const char *operando(void);
 int ehDelimitador(Delimitadores d);
 void operandoSimples();
 void condicaoSe();
@@ -960,56 +960,152 @@ void chamadaResto(TNo *rotina) {
 // TODO - CodigoMepa-Operando (prioridade): nenhum operando gera codigo. Constante inteira/real: CRCT valor; booleano: CRCT 1 (verdadeiro) ou CRCT 0 (falso); variavel: CRVL da variavel (o enunciado diz que as variaveis sao referenciadas pelos seus nomes; ver CodigoMepa-Formato sobre o formato aceito pela VM); chamada de funcao: CHPR apos empilhar argumentos; cadeia de texto: definir como sera impressa (o MEPA basico nao tem string).
 // TODO - Semantico-ProcedimentoEmExpressao: o enunciado proibe procedimento dentro de expressoes. No ramo id(args) abaixo, se o id chamado for procedimento (ehProcedimento == true) emitir erro semantico. Ao fazer isso, rever variavel(): ela dispensa a checagem de declaracao para qualquer nome de procedimento, inclusive sem parenteses.
 // TODO - Semantico-TipoOperando: operando() nao informa o tipo do que leu. Devolver o tipo (inteiro, real, caractere, logico) para a expressao poder conferir compatibilidade.
-void operando() {
-    if (tokenAtual.type == TOKEN_OP_ARIT && tokenAtual.attribute.op_arit == OP_MINUS) {
-        nextToken();
-        operando();
-    } else if (ehDelimitador(abreParenteses)) {
-        nextToken();
-        expressao();
-        if (ehDelimitador(fechaParenteses)) {
-            nextToken();
-        } else {
+
+static bool tipoNumerico(const char *tipo) {
+    return strcmp(tipo, "inteiro") == 0 || strcmp(tipo, "real") == 0;
+}
+
+static void erroOperacaoNaLinha(int linha, const char *mensagem) {
+    fprintf(stderr, "ERRO SEMÂNTICO na linha %d: %s\n", linha, mensagem);
+    fecharAnalisador();
+    exit(1);
+}
+
+const char *operando(void) {
+    if (tokenAtual.type == TOKEN_OP_ARIT &&
+        tokenAtual.attribute.op_arit == OP_MINUS) {
+        int linha = tokenAtual.line;
+        nextToken(); // consome o sinal de menos
+
+        const char *tipo = operando();
+        if (!tipoNumerico(tipo)) {
+            erroOperacaoNaLinha(linha, "O sinal de menos exige um operando numerico.");
+        }
+        return tipo;
+    }
+
+    if (ehDelimitador(abreParenteses)) {
+        nextToken(); // consome '('
+        const char *tipo = expressao();
+
+        if (!ehDelimitador(fechaParenteses)) {
             erroSintatico("Esperado ')' ao fechar expressao.");
         }
-    } else if (tokenAtual.type == TOKEN_ID) {
-        registrarUsoDeVariavel();
-        TNo *rotina = tokenAtual.attribute.table_index;
+        nextToken(); // consome ')'
+        return tipo;
+    }
+
+    if (tokenAtual.type == TOKEN_ID) {
+        TNo *simbolo = tokenAtual.attribute.table_index;
         bool ehTexto = tokenAtual.textoEntreAspas;
+
+        registrarUsoDeVariavel();
         variavel();
-        if (ehDelimitador(abreParenteses)) {   // id(args): chamada de funcao
-            chamadaResto(rotina);
+
+        if (ehTexto) {
+            return "caractere";
         }
-        else if (!ehTexto && rotina->endereco >= 0) {
-            // Carrega o valor da variavel na pilha
+
+        if (ehDelimitador(abreParenteses)) {
+            chamadaResto(simbolo);
+        } else if (simbolo->endereco >= 0) {
             char argumento[32];
-            snprintf(argumento, sizeof(argumento), "0, %d", rotina->endereco);
+            snprintf(argumento, sizeof(argumento), "0, %d", simbolo->endereco);
             geradorCodigoIntermediario("CRVL", argumento);
         }
-    } else if (tokenAtual.type == TOKEN_NUM_INT ||
-           tokenAtual.type == TOKEN_NUM_FLOAT) {
+
+        return simbolo->tipoSemantico;
+    }
+
+    if (tokenAtual.type == TOKEN_NUM_INT || tokenAtual.type == TOKEN_NUM_FLOAT) {
+        const char *tipo = tokenAtual.type == TOKEN_NUM_INT ? "inteiro" : "real";
         nextToken();
-    } else if (tokenAtual.type == TOKEN_BOOLEANO) {
-        // Empilha 1 para verdadeiro ou 0 para falso
+        return tipo;
+    }
+
+    if (tokenAtual.type == TOKEN_BOOLEANO) {
         geradorCodigoIntermediario("CRCT",
             tokenAtual.attribute.booleano == TRUE ? "1" : "0");
         nextToken();
-    } else {
-        erroSintatico("Operando esperado (id, numero ou booleano).");
+        return "logico";
     }
+
+    erroSintatico("Operando esperado (id, numero ou booleano).");
+    return ""; // erroSintatico encerra a compilacao
 }
 
 //Expressao: operando (operacoes operando)*
 // versao mais geral que "id operacoes id" do relatorio: aceita um operando sozinho
 // (escreva(x), x <- 5) e tambem varias operacoes seguidas (a + b * c)
 // TODO - Expressao-Precedencia (prioridade): o laco avalia da esquerda para a direita sem precedencia, entao a + b * 2 vira (a + b) * 2. Implementar niveis (ou > e > relacionais > + - > * / MOD > unario) para a geracao de codigo MEPA sair correta.
-// TODO - Semantico-TipoExpressao: verificar compatibilidade de tipos nos operadores (aritmeticos so com inteiro/real; E/OU so com logico; relacionais devolvem logico) e reportar com erroSemantico informando a linha.
-void expressao(){
-    operando();
-    while (ehOperador()) {
-        operacoes();
-        operando();
+// TODO [X] - Semantico-TipoExpressao: verificar compatibilidade de tipos nos operadores (aritmeticos so com inteiro/real; E/OU so com logico; relacionais devolvem logico) e reportar com erroSemantico informando a linha.
+
+// Operadores com prioridade maior sao analisados primeiro
+static int prioridadeAtual(void) {
+    if (tokenAtual.type == TOKEN_OP_LOG) {
+        return tokenAtual.attribute.op_log == OP_OU ? 1 : 2;
     }
+    if (tokenAtual.type == TOKEN_OP_REL) {
+        return 3;
+    }
+    if (tokenAtual.type == TOKEN_OP_ARIT) {
+        OpAritType op = tokenAtual.attribute.op_arit;
+        return (op == OP_SUM || op == OP_MINUS) ? 4 : 5;
+    }
+    if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "MOD") == 0) {
+        return 5;
+    }
+    return 0;
+}
+
+static const char *expressaoComPrioridade(int minima) {
+    const char *esquerdo = operando();
+    int prioridade;
+
+    while ((prioridade = prioridadeAtual()) >= minima) {
+        Token operador = tokenAtual;
+        operacoes(); // consome o operador
+        const char *direito = expressaoComPrioridade(prioridade + 1);
+
+        if (operador.type == TOKEN_OP_LOG) {
+            if (strcmp(esquerdo, "logico") != 0 || strcmp(direito, "logico") != 0) {
+                erroOperacaoNaLinha(operador.line, "E e OU exigem operandos logicos.");
+            }
+            esquerdo = "logico";
+        } else if (operador.type == TOKEN_OP_REL) {
+            if (strcmp(esquerdo, direito) != 0 &&
+                !(tipoNumerico(esquerdo) && tipoNumerico(direito))) {
+                erroOperacaoNaLinha(operador.line, "Comparacao entre tipos incompativeis.");
+            }
+            esquerdo = "logico";
+        } else {
+            if (!tipoNumerico(esquerdo) || !tipoNumerico(direito)) {
+                char mensagem[160];
+                snprintf(mensagem, sizeof(mensagem),
+                         "Operacao aritmetica entre '%s' e '%s'.",
+                         esquerdo, direito);
+                erroOperacaoNaLinha(operador.line, mensagem);
+            }
+
+            if (operador.type == TOKEN_KEYWORD ||
+                operador.attribute.op_arit == OP_DIV_INT) {
+                if (strcmp(esquerdo, "inteiro") != 0 || strcmp(direito, "inteiro") != 0) {
+                    erroOperacaoNaLinha(operador.line, "MOD e divisao inteira exigem inteiros.");
+                }
+                esquerdo = "inteiro";
+            } else if (operador.attribute.op_arit == OP_DIV ||
+                       strcmp(esquerdo, "real") == 0 || strcmp(direito, "real") == 0) {
+                esquerdo = "real";
+            } else {
+                esquerdo = "inteiro";
+            }
+        }
+    }
+    return esquerdo;
+}
+
+const char *expressao(void) {
+    return expressaoComPrioridade(1);
 }
 
 // Operando de condicao do relatorio: (id | inteiro | real)
@@ -1766,7 +1862,15 @@ void funcao() {
     // doisPontos para o tipo de retorno
     if (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == doisPontos) {
         consumir(TOKEN_DELIMITADORES);
-        strcpy(tipoRetornoFuncaoAtual, lexemaAtual); // Guarda o tipo declarado pela função
+        // Guarda o tipo da funcao para validar retornos e chamadas em expressoes
+        size_t tamanhoTipo = strlen(lexemaAtual);
+        if (tamanhoTipo >= sizeof(tipoRetornoFuncaoAtual) ||
+            tamanhoTipo >= sizeof(rotina->tipoSemantico)) {
+            erroSintatico("Nome do tipo de retorno muito longo.");
+        }
+
+        memcpy(tipoRetornoFuncaoAtual, lexemaAtual, tamanhoTipo + 1);
+        memcpy(rotina->tipoSemantico, lexemaAtual, tamanhoTipo + 1);
         tipo(); // Tipo de retorno da função
     } else {
         erroSintatico("Esperado ':' indicando o tipo de retorno da funcao.");
