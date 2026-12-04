@@ -93,6 +93,7 @@ typedef struct _TNo {
     int linhaDeclaracao;
     bool declarada;         // Marca se passou pelo bloco var
     bool ehFuncao; // Marca se o identificador foi declarado como função
+    bool ehProcedimento; // Marca se o identificador foi declarado como procedimento
     struct _TNo *prox;
 } TNo;
 
@@ -332,6 +333,7 @@ Token proximoToken() {
         return token;
     }
 
+    // TODO - Lexico-CadeiaDeTexto: a cadeia entre aspas sai como TOKEN_ID (so o campo textoEntreAspas a distingue) e vai para a tabela de simbolos como se fosse variavel, ocupando endereco (ex.: "Soma: " recebeu o endereco 3). Sem alterar a estrutura do token (o enunciado pede para mante-la), usar o campo textoEntreAspas que ja existe para nunca inserir cadeias na tabela de simbolos. Tratar tambem o nome do algoritmo.
     // Leitura de Strings entre Aspas "..."
     if (c == '"') {
         char lexema[MAX_LEXEMA];
@@ -530,6 +532,7 @@ bool estaNaTabela(const char *lexema){
     return false;
 }
 
+// TODO - Semantico-EnderecoVariavel (prioridade): enderecoAtual e incrementado para qualquer lexema inserido (inclusive nome do algoritmo e textos). O enunciado define o endereco como a ordem de declaracao das variaveis (primeira = 0, segunda = 1...); so variaveis declaradas devem receber endereco, o que tambem define o n do AMEM n.
 TNo* inserirTabelaSimbolos(const char *lexema) {
     TNo *atual = tabelaSimbolos;
     while(atual != NULL){
@@ -552,6 +555,7 @@ TNo* inserirTabelaSimbolos(const char *lexema) {
     strcpy(novoNo->tipoSemantico, "INDEFINIDO");
     novoNo->declarada = false;
     novoNo->ehFuncao = false;
+    novoNo->ehProcedimento = false;
     novoNo->usada = false;
     novoNo->linhaDeclaracao = 0;
 
@@ -831,6 +835,7 @@ Operações Lógicas: E | OU
 */
 
 //Operação Aritmética: + | - | * | /
+// TODO - Semantico-DivisaoInteira: o operador "\" (divisao inteira) e "/" (divisao real) sao reconhecidos, mas nao ha tratamento distinto. Definir qual instrucao MEPA gerar para cada um (DIVI so cobre inteiros) e qual o tipo do resultado.
 void operacaoAritmetica(){
     if (tokenAtual.type == TOKEN_OP_ARIT) {
         nextToken();
@@ -881,6 +886,7 @@ void operacaoLogico(){
 }
 //Operacoes: operacaoAritmetica | operacaoRelacional | operacaoLogica
 // tambem aceita MOD (a regra do se usa 'MOD')
+// TODO - CodigoMepa-Operacoes (prioridade): nenhuma instrucao e emitida para operadores. Mapear apos gerar os dois operandos: + SOMA, - SUBT, * MULT, / DIVI, MOD MODI(ou equivalente), E CONJ, OU DISJ, < CMME, <= CMEG, == CMIG, > CMMA, >= CMAG, <> CMDG. O unario "-" deve gerar INVR.
 void operacoes(){
    if (tokenAtual.type == TOKEN_OP_ARIT) {
         operacaoAritmetica();
@@ -905,6 +911,7 @@ int ehOperador() {
 
 // chamada: '(' (expressao (',' expressao)*)? ')'   (o id ja foi consumido)
 // TODO - Semantico-QuantidadeParametros: a professora nao conseguiu testar. Verificar se a quantidade de argumentos da chamada corresponde a declaracao da rotina.
+// TODO - Semantico-TipoArgumentos: alem da quantidade (TODO acima), o enunciado exige que o TIPO dos argumentos seja compativel com o dos parametros declarados da rotina. Comparar cada expressao() da chamada com o tipo do parametro correspondente.
 void chamadaResto() {
     if (ehDelimitador(abreParenteses)) {
         nextToken();
@@ -927,6 +934,9 @@ void chamadaResto() {
 
 // operando: id | inteiro | real | booleano | '-' operando | '(' expressao ')'
 // (antes so aceitava id, o que rejeitava "se (x > 0)", "para i de 1 ate 10", "x <- 5")
+// TODO - CodigoMepa-Operando (prioridade): nenhum operando gera codigo. Constante inteira/real: CRCT valor; booleano: CRCT 1 (verdadeiro) ou CRCT 0 (falso); variavel: CRVL da variavel (o enunciado diz que as variaveis sao referenciadas pelos seus nomes; ver CodigoMepa-Formato sobre o formato aceito pela VM); chamada de funcao: CHPR apos empilhar argumentos; cadeia de texto: definir como sera impressa (o MEPA basico nao tem string).
+// TODO - Semantico-ProcedimentoEmExpressao: o enunciado proibe procedimento dentro de expressoes. No ramo id(args) abaixo, se o id chamado for procedimento (ehProcedimento == true) emitir erro semantico. Ao fazer isso, rever variavel(): ela dispensa a checagem de declaracao para qualquer nome de procedimento, inclusive sem parenteses.
+// TODO - Semantico-TipoOperando: operando() nao informa o tipo do que leu. Devolver o tipo (inteiro, real, caractere, logico) para a expressao poder conferir compatibilidade.
 void operando() {
     if (tokenAtual.type == TOKEN_OP_ARIT && tokenAtual.attribute.op_arit == OP_MINUS) {
         nextToken();
@@ -957,6 +967,8 @@ void operando() {
 //Expressao: operando (operacoes operando)*
 // versao mais geral que "id operacoes id" do relatorio: aceita um operando sozinho
 // (escreva(x), x <- 5) e tambem varias operacoes seguidas (a + b * c)
+// TODO - Expressao-Precedencia (prioridade): o laco avalia da esquerda para a direita sem precedencia, entao a + b * 2 vira (a + b) * 2. Implementar niveis (ou > e > relacionais > + - > * / MOD > unario) para a geracao de codigo MEPA sair correta.
+// TODO - Semantico-TipoExpressao: verificar compatibilidade de tipos nos operadores (aritmeticos so com inteiro/real; E/OU so com logico; relacionais devolvem logico) e reportar com erroSemantico informando a linha.
 void expressao(){
     operando();
     while (ehOperador()) {
@@ -971,13 +983,16 @@ void operandoSimples() {
         registrarUsoDeVariavel();
         verificarVariavelDeclarada(lexemaAtual); // Validação Semântica
         nextToken();
-    } else if (tokenAtual.type == TOKEN_NUM_INT || tokenAtual.type == TOKEN_NUM_FLOAT) {
-        nextToken();
+    } else if (tokenAtual.type == TOKEN_NUM_INT ||
+               tokenAtual.type == TOKEN_NUM_FLOAT ||
+               tokenAtual.type == TOKEN_BOOLEANO) {
+        nextToken(); // Consome o valor usado na condição
     } else {
-        erroSintatico("Esperado identificador, inteiro ou real.");
+        erroSintatico("Esperado identificador, inteiro, real ou booleano.");
     }
 }
 
+// TODO - CodigoMepa-CondicaoSe (prioridade): condicaoSe consome os operandos e o operador sem emitir nada. Emitir CRVL/CRCT do primeiro operando, CRVL/CRCT do segundo e a instrucao de comparacao (CMME, CMEG, CMIG, CMMA, CMAG, CMDG) antes do DSVF que o condicional() gera, senao o DSVF desvia sem condicao na pilha.
 // Condicional: se ( (id|inteiro|real) (operadorRelacional | 'MOD') (id|inteiro|real) ) ...
 void condicaoSe() {
     operandoSimples();
@@ -991,6 +1006,8 @@ void condicaoSe() {
 }
 
 // Repeticao_enquanto: enquanto ( id operadorRelacional inteiro ) ...
+// TODO - CodigoMepa-CondicaoEnquanto (prioridade): mesma falta da condicaoSe; emitir CRVL do id, CRCT do inteiro e a comparacao antes do DSVF de repeticaoEnquanto().
+// TODO - Semantico-CondicaoEnquanto: casaToken(TOKEN_ID) aqui nao chama verificarVariavelDeclarada nem registrarUsoDeVariavel, entao um id nao declarado na condicao passa e a variavel pode ser reportada como "declarada e nao utilizada". Tambem avaliar se a condicao deve aceitar expressao completa, nao so id op inteiro.
 void condicaoEnquanto() {
     casaToken(TOKEN_ID);
     operacaoRelacional();
@@ -1007,6 +1024,7 @@ int ehDelimitador(Delimitadores d) {
 }
 
 // [X] variavel -> id ('[' expressao ']')?
+// TODO - CodigoMepa-Vetor: acesso a vetor (v[i]) nao gera codigo. Para leitura usar CRVL/CRVI e para escrita ARMI, calculando o indice a partir do limite inferior do vetor; declarar o espaco com AMEM (limite superior - inferior + 1). Verificar tambem se o id usado com [ ] foi declarado como vetor.
 void variavel() {
     char nomeVar[MAX_LEXEMA];
     int ehTextoEntreAspas = tokenAtual.textoEntreAspas;
@@ -1017,7 +1035,10 @@ void variavel() {
     casaToken(TOKEN_ID);
 
     // Verifica a declaração quando o identificador é usado como variável
+    // Nome de funcao so dispensa declaracao em chamada id(...); nome de procedimento tambem
+    // pode ser chamado sem parenteses (procedimento sem parametros).
     if (!ehTextoEntreAspas &&
+        !simbolo->ehProcedimento &&
         !(simbolo->ehFuncao && ehDelimitador(abreParenteses))) {
         verificarVariavelDeclarada(nomeVar); // Validação Semântica
     }
@@ -1034,6 +1055,8 @@ void variavel() {
 }
 
 // [X] atribuicao -> variavel '<-' expressao
+// TODO - Semantico-TipoAtribuicao (prioridade): o enunciado exige tipos compativeis em uma mesma expressao; tratar a atribuicao como caso dessa regra. Hoje nao ha checagem de tipo (a: inteiro recebe "texto" sem erro). Comparar o tipo da expressao com tipoSemantico da variavel (inteiro recebe inteiro; real aceita inteiro/real; caractere; logico) e usar erroSemantico em caso de incompatibilidade.
+// TODO - CodigoMepa-Atribuicao (prioridade): o ARMZ ja sai com o NOME da variavel (ARMZ a), como pede o enunciado, mas o valor da expressao ainda nao e empilhado antes (ver CodigoMepa-Operando). O InterprMEPA-2.0 do zip rejeitou esse formato com syntax error (ele espera ARMZ 0, 1): confirmar o formato aceito (ver CodigoMepa-Formato). Em atribuicao a elemento de vetor usar ARMI.
 void atribuicao() {
     char var_atual[256];
     strcpy(var_atual, lexemaAtual); //guarda o onme da variavel por causa do greador de código
@@ -1049,6 +1072,7 @@ void atribuicao() {
 }
 
 // [X] leitura -> leia '(' variavel ')'
+// TODO - CodigoMepa-Leitura: LEIT e ARMZ estao corretos na ordem, mas o ARMZ usa o nome da variavel (ver CodigoMepa-Formato sobre nome x endereco). Conferir tambem se leia aceita elemento de vetor e se o tipo lido bate com o tipo declarado.
 void leitura() {
     char var_lida[256];//variavel para o gerador de código intermediário
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "leia") == 0) {
@@ -1079,6 +1103,7 @@ void leitura() {
 }
 
 // [X] escrita -> (escreva | escreval) '(' expressao (',' expressao)* ')'
+// TODO - CodigoMepa-Escrita (prioridade): o IMPR e emitido sem antes empilhar o valor (expressao() nao gera CRVL/CRCT). Alem disso, escreva e escreval sao tratados igual; decidir como representar a quebra de linha do escreval no MEPA e como imprimir cadeias de texto.
 void escrita() {
     if (tokenAtual.type == TOKEN_KEYWORD && 
        (strcmp(lexemaAtual, "escreva") == 0 || strcmp(lexemaAtual, "escreval") == 0)) {
@@ -1110,6 +1135,7 @@ void escrita() {
 }
 
 // [X] condicional -> se '(' expressao ')' entao comando* (senao comando*)? fimse
+// TODO - CodigoMepa-Rotulos: os rotulos saem como "R1" em linha propria; no MEPA devem ser "R1: NADA" (ver MEPA5). Ajustar na geracao do ponto de desvio (R1 apos o entao/senao, R2 ao final do se). Conferir o caso sem "senao" (so DSVF R1 e R1: NADA).
 void condicional() {
     int r1 = proximo_rotulo();
     int r2 = proximo_rotulo();
@@ -1164,6 +1190,8 @@ void condicional() {
 }
 
 // [X] repeticao_para -> para id de expressao ate expressao (passo expressao)? faca comando* fimpara
+// TODO - CodigoMepa-Para (prioridade): o laco "para" nao gera nenhuma instrucao e nem confere se a variavel de controle foi declarada. Gerar: valor inicial + ARMZ da variavel; rotulo de inicio (NADA); CRVL variavel, CRCT limite, CMEG (ou CMAG se passo negativo); DSVF fim; corpo; CRVL, CRCT passo, SOMA, ARMZ; DSVS inicio; rotulo de fim (NADA). Usar proximo_rotulo() para os rotulos.
+// TODO - Semantico-Para: variavel de controle deve estar declarada como inteiro; "passo" diferente de zero; registrar uso da variavel (registrarUsoDeVariavel).
 void repeticaoPara() {
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "para") == 0) {
         nextToken(); // consome 'para'
@@ -1210,6 +1238,7 @@ void repeticaoPara() {
 }
 
 // [X] repeticao_enquanto -> enquanto '(' expressao ')' faca comando* fimenquanto
+// TODO - CodigoMepa-Enquanto: o esqueleto de rotulos/DSVF/DSVS existe, mas falta emitir a condicao antes do DSVF (ver condicaoEnquanto) e usar "Rn: NADA" nos rotulos de inicio e fim.
 void repeticaoEnquanto() {
     int r_inicio = proximo_rotulo();
     int r_fim = proximo_rotulo();
@@ -1253,6 +1282,7 @@ void repeticaoEnquanto() {
 }
 
 // [X] retorno -> retorne expressao
+// TODO - CodigoMepa-Retorno: retorne nao gera codigo. Avaliar a expressao, armazenar o valor no endereco de retorno da funcao (ARMZ com deslocamento negativo) e emitir o desvio para o fim da rotina (RTPR).
 // TODO - Semantico-RetornoFuncao: a professora nao conseguiu testar. Conferir as expressoes aceitas por retorne e o tipo retornado em relacao ao tipo declarado da funcao.
 void retorno() {
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "retorne") == 0) {
@@ -1274,6 +1304,7 @@ void retorno() {
 }
 
 // [X] comando -> leitura | escrita | condicional | repeticaoPara | repeticaoEnquanto | retorno | atribuicao
+// TODO - Semantico-FuncaoComoProcedimento: o enunciado proibe usar funcao como procedimento (chamada solta como comando); funcao so pode aparecer em expressao ou atribuicao. Se o id chamado aqui tem ehFuncao == true, emitir erro semantico.
 void comando() {
     if (tokenAtual.type == TOKEN_KEYWORD) {
         if (strcmp(lexemaAtual, "leia") == 0) {
@@ -1388,9 +1419,77 @@ void tipoBase() {
     }
 }
 
+// ESCOPO DOS PARAMETROS DE ROTINAS
+// Correcao: parametros de procedimento/funcao nao eram registrados como declarados, entao usar
+// o parametro no corpo (ex.: escreva(n)) gerava falso "Variavel 'n' nao declarada".
+// Como a tabela de simbolos e global e plana, o parametro vale so dentro da rotina: o estado
+// anterior do identificador e guardado ao declarar o parametro e restaurado no fim da rotina.
+// Assim, dois subprogramas podem ter parametros com o mesmo nome, e um parametro pode ter o
+// mesmo nome de uma variavel global, sem falso erro de "ja foi declarada".
+// (correcao feita com auxilio de IA - Claude)
+#define MAX_PARAMETROS_ROTINA 20
+
+typedef struct {
+    TNo *no;                 // no da tabela de simbolos do parametro
+    bool declarada;          // estado anterior do identificador
+    bool usada;
+    int linhaDeclaracao;
+    char tipoSemantico[15];
+} EstadoParametro;
+
+static EstadoParametro parametrosRotina[MAX_PARAMETROS_ROTINA];
+static int qtdParametrosRotina = 0;
+
+// Chamada com o token atual sendo o id do parametro, antes de consumi-lo.
+// O tipo e aplicado depois por tipo() -> tipoBase() -> aplicarTipoNasVariaveisDeclaradas.
+static void declararParametro(void) {
+    TNo *no = tokenAtual.attribute.table_index;
+
+    for (int i = 0; i < qtdParametrosRotina; i++) {
+        if (parametrosRotina[i].no == no) { // mesmo nome duas vezes na mesma rotina
+            char msg[120];
+            sprintf(msg, "Parametro '%s' ja foi declarado na rotina.", no->ID);
+            erroSemantico(msg);
+        }
+    }
+    if (qtdParametrosRotina >= MAX_PARAMETROS_ROTINA) {
+        erroSemantico("Numero maximo de parametros por rotina excedido.");
+    }
+
+    EstadoParametro *est = &parametrosRotina[qtdParametrosRotina++];
+    est->no = no;
+    est->declarada = no->declarada;
+    est->usada = no->usada;
+    est->linhaDeclaracao = no->linhaDeclaracao;
+    strcpy(est->tipoSemantico, no->tipoSemantico);
+
+    no->declarada = false; // libera o fluxo normal de declaracao (nao acusa "ja declarada")
+    registrarIdsParaDeclaracao(tokenAtual, lexemaAtual);
+}
+
+// Chamada ao fim da rotina: devolve cada identificador ao estado que tinha antes dos parametros.
+static void encerrarEscopoRotina(void) {
+    for (int i = 0; i < qtdParametrosRotina; i++) {
+        TNo *no = parametrosRotina[i].no;
+        no->declarada = parametrosRotina[i].declarada;
+        no->usada = parametrosRotina[i].usada;
+        no->linhaDeclaracao = parametrosRotina[i].linhaDeclaracao;
+        strcpy(no->tipoSemantico, parametrosRotina[i].tipoSemantico);
+    }
+    qtdParametrosRotina = 0;
+}
+
 // Procedimentos: procedimento id abreParenteses  (id doisPontos tipo | virgula)+ fechaParenteses codigo fimprocedimento
+// TODO - CodigoMepa-Procedimento (prioridade): procedimentos nao geram codigo. Pular o corpo no fluxo principal (DSVS), emitir rotulo com ENPR nivel, AMEM das variaveis locais, corpo, DMEM e RTPR n (n = numero de parametros). Controlar nivel lexico e enderecos de parametros.
 void procedimento() {
     consumirKeyword("procedimento"); // confere a palavra exata
+
+    // Marca o identificador como nome de procedimento (como funcao() faz com ehFuncao):
+    // sem isso, chamar o procedimento dava falso "Variavel 'nome' nao declarada".
+    if (tokenAtual.type == TOKEN_ID) {
+        tokenAtual.attribute.table_index->ehProcedimento = true;
+    }
+
     consumir(TOKEN_ID);      // id do procedimento
 
     // sem parametros nao ha parenteses (teste ProcedimentosSemParametros)
@@ -1400,6 +1499,7 @@ void procedimento() {
         // Lista de parâmetros: (id doisPontos tipo | virgula)+
         do {
             if (tokenAtual.type == TOKEN_ID) {
+                declararParametro(); // registra o parametro como declarado dentro da rotina
                 consumir(TOKEN_ID);
 
                 // doisPontos
@@ -1435,9 +1535,11 @@ void procedimento() {
 
     // fimprocedimento
     consumirKeyword("fimprocedimento"); // confere a palavra exata
+    encerrarEscopoRotina(); // parametros deixam de valer fora da rotina
 }
 
 //Funções: funcao id abreParenteses (id doisPontos tipo | virgula)+ fechaParenteses doisPontos tipo inicio codigo fimfuncao
+// TODO - CodigoMepa-Funcao (prioridade): funcoes nao geram codigo. Alem do descrito em procedimento(), reservar espaco para o valor de retorno (AMEM 1 antes da chamada) e garantir que toda execucao termine com retorne. Registrar a funcao na tabela de simbolos com tipo de retorno e numero de parametros (ehFuncao ja existe em TNo).
 void funcao() {
     consumirKeyword("funcao"); // confere a palavra exata
     
@@ -1458,6 +1560,7 @@ void funcao() {
     // Lista de parâmetros
     do {
         if (tokenAtual.type == TOKEN_ID) {
+            declararParametro(); // registra o parametro como declarado dentro da rotina
             consumir(TOKEN_ID);
             
             if (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == doisPontos) {
@@ -1495,6 +1598,7 @@ void funcao() {
 
     // fimfuncao
     consumirKeyword("fimfuncao"); // confere a palavra exata
+    encerrarEscopoRotina(); // parametros deixam de valer fora da rotina
 }
 // procedimentos e funcoes: o relatorio nao diz onde ficam; os testes mostram antes do 'var'.
 // Aceita antes e depois do bloco var.
@@ -1515,6 +1619,8 @@ algoritmoAux: 'algoritmo' aspas cadeia aspas var inicio fimalgoritmo
 */
 //algoritmo: 'algoritmo' aspas cadeia aspas var inicio fimalgoritmo
 // algoritmo: 'algoritmo' TOKEN_ID (que já é a string entre aspas) [var] inicio codigo fimalgoritmo
+// TODO - CodigoMepa-AlocacaoMemoria (prioridade): faltam AMEM e DMEM. Apos ler o bloco var, emitir AMEM n (n = total de variaveis/posicoes declaradas) logo depois do INPP; antes do PARA (em main) emitir DMEM n. Se houver rotinas, emitir DSVS para o rotulo do programa principal antes delas (ver MEPA5).
+// TODO - Semantico-DeclaracaoDuplicada: o enunciado exige identificador unico e associado ao mesmo tipo em todo o codigo; conferir se o mesmo id e declarado duas vezes no bloco var (com tipos iguais ou diferentes) e se o nome do algoritmo conflita com variavel.
 void algoritmo() {
     // 1. Reconhece a palavra-chave 'algoritmo'
     consumirKeyword("algoritmo"); // confere a palavra exata
@@ -1568,6 +1674,7 @@ void algoritmo() {
     }
 }
 // [X] idLista -> id (',' id)*
+// TODO - Semantico-PalavraReservadaComoNome: o enunciado proibe palavra reservada como nome de variavel. Hoje a palavra reservada chega como TOKEN_KEYWORD e cai em erro sintatico generico; testar (ex.: var se: inteiro) e emitir erro SEMANTICO dizendo que a palavra reservada nao pode ser usada como nome de variavel.
 void idLista() {
     // Reconhece o primeiro identificador
     if (tokenAtual.type == TOKEN_ID) {
@@ -1635,6 +1742,7 @@ void erroSintatico(const char *msg){
 
 //FUNÇÃO INICIAL PARA CONSEGUIR TESTAR/RODAR DEPOIS
 // TODO - CodigoMepa (prioridade): reproduzir o falso erro com a entrada original da professora. Identificar a primeira regra que rejeita um trecho valido e comparar com a gramatica.
+// TODO - Semantico-VariavelAtribuidaNaoUsada: o enunciado exige que toda variavel declarada e com valor atribuido seja usada no corpo do programa; portanto reportar erro semantico para variavel apenas atribuida e nunca usada (ex.: a <- 1 sem usar a) esta CORRETO. Conferir que registrarUsoDeVariavel conta so usos reais (operando, condicoes, escreva) e nao a propria atribuicao, e que a mensagem diz qual variavel.
 void analisadorSintatico(FILE *arq) {
     iniciarAnalisador(arq);
 
@@ -1672,6 +1780,7 @@ ETAPA 5 - GERAÇÃO DE CÓDIGO INTERMEDIÁRIO
 //foi utilizado inteligência artificial para compreender o enunciado (apenas a parte de geração de código)
 //uso de ia para ajudar na compreensão na lógica exigida no geradorCodigoIntermediario
 // TODO - MEPA: apos o teste valido passar pelo sintatico, verificar as instrucoes geradas para constantes, variaveis e operacoes. Executar a saida no MEPA e conferir o resultado.
+// TODO - CodigoMepa-Formato (prioridade): o gerador imprime "INSTRUCAO argumento" crua. O InterprMEPA-2.0 do zip rejeita a saida atual com "syntax error". Ajustar rotulos para "Rn: NADA" e conferir com os exemplos MEPA5/MEPA7.1/MEPA7.2. ATENCAO: o enunciado diz que as variaveis sao referenciadas pelos nomes, mas esse interpretador espera enderecos (ARMZ 0, 1); confirmar com a professora qual maquina virtual MEPA e usada na correcao e adotar o formato dela (o endereco vem de busca_tabela_simbolos).
 void geradorCodigoIntermediario(const char *instrucao, const char *argumento){
     if(saida_mepa !=NULL){
         if(argumento != NULL){
@@ -1709,6 +1818,7 @@ int proximo_rotulo(){
    return contadorRotulo;
 }
 //uso de IA para entender a lógica da função
+// TODO - CodigoMepa-BuscaEndereco (prioridade): busca_tabela_simbolos nunca e chamada. Conforme o enunciado ela recebe o atributo_ID do token corrente e retorna o endereco da minitabela; se o id nao constar, deve gerar erro semantico na tela e finalizar a compilacao. Hoje ela faz exit(0) em silencio (parece sucesso, sem mensagem): trocar por erroSemantico(...). Chama-la na geracao de codigo onde o endereco for necessario.
 int busca_tabela_simbolos(char atributo_ID[]){//parâmetro o atributo atributo_ID do token corrente (um vetor de caracteres)
     //já que a tabela de simbolos  foi implementada de forma parecida com uma lista, a busca tem que ser parecido com percorrer/buscar o valor, no caso o atributo_ID em lista tbm
     TNo *noAtual = tabelaSimbolos;
@@ -1722,6 +1832,10 @@ int busca_tabela_simbolos(char atributo_ID[]){//parâmetro o atributo atributo_I
     exit(0);//retorno por causa do warning
 }
 
+// TODO - Entrega: (1) colocar o nome dos integrantes do grupo no cabecalho deste arquivo fonte (hoje estao so no README.md); (2) entregar Readme.txt explicando ate onde o trabalho foi feito; (3) manter a declaracao do uso de IA no README ou em comentarios; (4) conferir sempre com gcc -g -Og -Wall compilador.c -o compilador, sem warnings, e retorno 0 ao final da execucao com sucesso.
+// TODO - Semantico-EstruturaTNo: o enunciado define TNo com ID[16], endereco, tipo[7] e prox; o TNo atual usa ID[21] e tem campos extras (tipoSemantico, usada, linhaDeclaracao, declarada, ehFuncao, ehProcedimento). Confirmar com a professora se os campos extras sao aceitos ou se devem sair da struct (guardando essas informacoes em outra estrutura).
+// TODO - Testes: criar casos de teste (atribuicao, aritmetica com precedencia, leia, se/senao, enquanto, para, vetor, procedimento, funcao e programas com erro semantico/sintatico) e executar cada saida_mepa.txt no InterprMEPA (./executaMepa -r -i saida_mepa.txt) comparando com o resultado esperado. Registrar os resultados no relatorio.
+// TODO - Main: a saida MEPA e sempre "saida_mepa.txt" no diretorio atual (sobrescreve a cada execucao, inclusive em caso de erro, deixando arquivo parcial). Remover o arquivo parcial quando houver erro. O enunciado so pede um arquivo TXT com as instrucoes; manter o nome fixo, a menos que a professora defina outro.
 int main(int argc, char *argv[]) {
     if (argc < 2) {
         fprintf(stderr, "Uso: %s <arquivo-fonte>\n", argv[0]);
