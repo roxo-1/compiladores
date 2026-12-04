@@ -94,6 +94,7 @@ typedef struct _TNo {
     bool declarada;         // Marca se passou pelo bloco var
     bool ehFuncao; // Marca se o identificador foi declarado como função
     bool ehProcedimento; // Marca se o identificador foi declarado como procedimento
+    int qtdParametros; // Quantidade de parâmetros declarados pela rotina
     struct _TNo *prox;
 } TNo;
 
@@ -556,6 +557,7 @@ TNo* inserirTabelaSimbolos(const char *lexema) {
     novoNo->declarada = false;
     novoNo->ehFuncao = false;
     novoNo->ehProcedimento = false;
+    novoNo->qtdParametros = 0;
     novoNo->usada = false;
     novoNo->linhaDeclaracao = 0;
 
@@ -912,24 +914,44 @@ int ehOperador() {
 // chamada: '(' (expressao (',' expressao)*)? ')'   (o id ja foi consumido)
 // TODO - Semantico-QuantidadeParametros: a professora nao conseguiu testar. Verificar se a quantidade de argumentos da chamada corresponde a declaracao da rotina.
 // TODO - Semantico-TipoArgumentos: alem da quantidade (TODO acima), o enunciado exige que o TIPO dos argumentos seja compativel com o dos parametros declarados da rotina. Comparar cada expressao() da chamada com o tipo do parametro correspondente.
-void chamadaResto() {
-    if (ehDelimitador(abreParenteses)) {
-        nextToken();
-    } else {
+
+static void verificarQuantidadeArgumentos(TNo *rotina, int recebidos) {
+    if (recebidos != rotina->qtdParametros) {
+        char mensagem[160];
+        snprintf(mensagem, sizeof(mensagem),
+                 "Rotina '%s' espera %d argumento(s), mas recebeu %d.",
+                 rotina->ID, rotina->qtdParametros, recebidos);
+        erroSemantico(mensagem);
+    }
+}
+
+
+void chamadaResto(TNo *rotina) {
+    int recebidos = 0;
+
+    if (!ehDelimitador(abreParenteses)) {
         erroSintatico("Esperado '(' na chamada.");
     }
+    nextToken();
+
     if (!ehDelimitador(fechaParenteses)) {
         expressao();
+        recebidos++;
+
         while (ehDelimitador(virgula)) {
             nextToken();
             expressao();
+            recebidos++;
         }
     }
-    if (ehDelimitador(fechaParenteses)) {
-        nextToken();
-    } else {
+
+    if (!ehDelimitador(fechaParenteses)) {
         erroSintatico("Esperado ')' ao fechar chamada.");
     }
+
+    // Confere a quantidade antes de avançar para o próximo comando
+    verificarQuantidadeArgumentos(rotina, recebidos);
+    nextToken();
 }
 
 // operando: id | inteiro | real | booleano | '-' operando | '(' expressao ')'
@@ -951,9 +973,10 @@ void operando() {
         }
     } else if (tokenAtual.type == TOKEN_ID) {
         registrarUsoDeVariavel();
+        TNo *rotina = tokenAtual.attribute.table_index;
         variavel();
         if (ehDelimitador(abreParenteses)) {   // id(args): chamada de funcao
-            chamadaResto();
+            chamadaResto(rotina);
         }
     } else if (tokenAtual.type == TOKEN_NUM_INT ||
                tokenAtual.type == TOKEN_NUM_FLOAT ||
@@ -1309,7 +1332,8 @@ void comando() {
     if (tokenAtual.type == TOKEN_KEYWORD) {
         if (strcmp(lexemaAtual, "leia") == 0) {
             leitura();
-        } else if (strcmp(lexemaAtual, "escreva") == 0 || strcmp(lexemaAtual, "escreval") == 0) {
+        } else if (strcmp(lexemaAtual, "escreva") == 0 ||
+                   strcmp(lexemaAtual, "escreval") == 0) {
             escrita();
         } else if (strcmp(lexemaAtual, "se") == 0) {
             condicional();
@@ -1323,14 +1347,18 @@ void comando() {
             erroSintatico("Comando nao reconhecido.");
         }
     } else if (tokenAtual.type == TOKEN_ID) {
-        // atribuicao e chamada comecam com id. Consome a variavel e decide pelo proximo token.
+        // Guarda o símbolo antes de variavel() avançar para o próximo token
+        TNo *rotina = tokenAtual.attribute.table_index;
         variavel();
+
         if (tokenAtual.type == TOKEN_OP_ATRIBUTION) {
             atribuicao();
         } else if (ehDelimitador(abreParenteses)) {
-            chamadaResto();
+            chamadaResto(rotina);
+        } else if (rotina->ehProcedimento) {
+            // Procedimento chamado sem parênteses recebe zero argumentos
+            verificarQuantidadeArgumentos(rotina, 0);
         }
-        // senao: chamada de procedimento sem parenteses (ex: linha_decorativa)
     } else {
         erroSintatico("Inicio de comando invalido.");
     }
@@ -1483,11 +1511,13 @@ static void encerrarEscopoRotina(void) {
 // TODO - CodigoMepa-Procedimento (prioridade): procedimentos nao geram codigo. Pular o corpo no fluxo principal (DSVS), emitir rotulo com ENPR nivel, AMEM das variaveis locais, corpo, DMEM e RTPR n (n = numero de parametros). Controlar nivel lexico e enderecos de parametros.
 void procedimento() {
     consumirKeyword("procedimento"); // confere a palavra exata
+    TNo *rotina = NULL;
 
     // Marca o identificador como nome de procedimento (como funcao() faz com ehFuncao):
     // sem isso, chamar o procedimento dava falso "Variavel 'nome' nao declarada".
     if (tokenAtual.type == TOKEN_ID) {
         tokenAtual.attribute.table_index->ehProcedimento = true;
+        rotina = tokenAtual.attribute.table_index;
     }
 
     consumir(TOKEN_ID);      // id do procedimento
@@ -1500,6 +1530,7 @@ void procedimento() {
         do {
             if (tokenAtual.type == TOKEN_ID) {
                 declararParametro(); // registra o parametro como declarado dentro da rotina
+                rotina->qtdParametros++; // Conta o parâmetro declarado
                 consumir(TOKEN_ID);
 
                 // doisPontos
@@ -1542,10 +1573,11 @@ void procedimento() {
 // TODO - CodigoMepa-Funcao (prioridade): funcoes nao geram codigo. Alem do descrito em procedimento(), reservar espaco para o valor de retorno (AMEM 1 antes da chamada) e garantir que toda execucao termine com retorne. Registrar a funcao na tabela de simbolos com tipo de retorno e numero de parametros (ehFuncao ja existe em TNo).
 void funcao() {
     consumirKeyword("funcao"); // confere a palavra exata
-    
+    TNo *rotina = NULL;
     // Marca o identificador como nome de função na tabela de símbolos
     if (tokenAtual.type == TOKEN_ID) {
         tokenAtual.attribute.table_index->ehFuncao = true;
+        rotina = tokenAtual.attribute.table_index;
     }
 
     consumir(TOKEN_ID);      // id da função
@@ -1561,6 +1593,7 @@ void funcao() {
     do {
         if (tokenAtual.type == TOKEN_ID) {
             declararParametro(); // registra o parametro como declarado dentro da rotina
+            rotina->qtdParametros++; // Conta o parâmetro declarado
             consumir(TOKEN_ID);
             
             if (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == doisPontos) {
