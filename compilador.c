@@ -131,7 +131,7 @@ void expressaoAritmetica();
 void termo(); 
 void fator(); 
 void variavel(); 
-void atribuicao();
+void atribuicao(TNo *destino);
 void leitura(); 
 void escrita(); 
 void condicional(); 
@@ -179,6 +179,7 @@ int busca_tabela_simbolos(char atributo_ID[]);
 */
 FILE *fonte = NULL; // Ponteiro para o arquivo de entrada
 int linhaAtual = 1; // Contador de linha atual
+char tipoRetornoFuncaoAtual[15] = "";
 int pontoPendente = 0; // 1 se um '.' ja foi lido do arquivo mas ainda nao virou token
 
 void iniciarAnalisador(FILE *arquivo) {
@@ -549,7 +550,7 @@ TNo* inserirTabelaSimbolos(const char *lexema) {
     }
     strncpy(novoNo->ID, lexema, sizeof(novoNo->ID) - 1);
     novoNo->ID[sizeof(novoNo->ID) - 1] = '\0';
-    novoNo->endereco = enderecoAtual++; 
+    novoNo->endereco = -1; // Ainda nao tem endereco de variavel 
     strncpy(novoNo->tipo, tokenParaString(classificarPalavra(lexema)), sizeof(novoNo->tipo) - 1);
     novoNo->tipo[sizeof(novoNo->tipo) - 1] = '\0';
 
@@ -974,13 +975,24 @@ void operando() {
     } else if (tokenAtual.type == TOKEN_ID) {
         registrarUsoDeVariavel();
         TNo *rotina = tokenAtual.attribute.table_index;
+        bool ehTexto = tokenAtual.textoEntreAspas;
         variavel();
         if (ehDelimitador(abreParenteses)) {   // id(args): chamada de funcao
             chamadaResto(rotina);
         }
+        else if (!ehTexto && rotina->endereco >= 0) {
+            // Carrega o valor da variavel na pilha
+            char argumento[32];
+            snprintf(argumento, sizeof(argumento), "0, %d", rotina->endereco);
+            geradorCodigoIntermediario("CRVL", argumento);
+        }
     } else if (tokenAtual.type == TOKEN_NUM_INT ||
-               tokenAtual.type == TOKEN_NUM_FLOAT ||
-               tokenAtual.type == TOKEN_BOOLEANO) {
+           tokenAtual.type == TOKEN_NUM_FLOAT) {
+        nextToken();
+    } else if (tokenAtual.type == TOKEN_BOOLEANO) {
+        // Empilha 1 para verdadeiro ou 0 para falso
+        geradorCodigoIntermediario("CRCT",
+            tokenAtual.attribute.booleano == TRUE ? "1" : "0");
         nextToken();
     } else {
         erroSintatico("Operando esperado (id, numero ou booleano).");
@@ -1002,14 +1014,28 @@ void expressao(){
 
 // Operando de condicao do relatorio: (id | inteiro | real)
 void operandoSimples() {
+    char argumento[32];
+
     if (tokenAtual.type == TOKEN_ID) {
+        TNo *simbolo = tokenAtual.attribute.table_index;
         registrarUsoDeVariavel();
         verificarVariavelDeclarada(lexemaAtual); // Validação Semântica
+
+        if (simbolo->endereco >= 0) {
+            snprintf(argumento, sizeof(argumento), "0, %d", simbolo->endereco);
+            geradorCodigoIntermediario("CRVL", argumento);
+        }
         nextToken();
-    } else if (tokenAtual.type == TOKEN_NUM_INT ||
-               tokenAtual.type == TOKEN_NUM_FLOAT ||
-               tokenAtual.type == TOKEN_BOOLEANO) {
-        nextToken(); // Consome o valor usado na condição
+    } else if (tokenAtual.type == TOKEN_NUM_INT) {
+        snprintf(argumento, sizeof(argumento), "%d", tokenAtual.attribute.int_value);
+        geradorCodigoIntermediario("CRCT", argumento);
+        nextToken();
+    } else if (tokenAtual.type == TOKEN_BOOLEANO) {
+        geradorCodigoIntermediario("CRCT",
+            tokenAtual.attribute.booleano == TRUE ? "1" : "0");
+        nextToken();
+    } else if (tokenAtual.type == TOKEN_NUM_FLOAT) {
+        nextToken();
     } else {
         erroSintatico("Esperado identificador, inteiro, real ou booleano.");
     }
@@ -1018,14 +1044,31 @@ void operandoSimples() {
 // TODO - CodigoMepa-CondicaoSe (prioridade): condicaoSe consome os operandos e o operador sem emitir nada. Emitir CRVL/CRCT do primeiro operando, CRVL/CRCT do segundo e a instrucao de comparacao (CMME, CMEG, CMIG, CMMA, CMAG, CMDG) antes do DSVF que o condicional() gera, senao o DSVF desvia sem condicao na pilha.
 // Condicional: se ( (id|inteiro|real) (operadorRelacional | 'MOD') (id|inteiro|real) ) ...
 void condicaoSe() {
+    const char *instrucao = NULL;
+
     operandoSimples();
-    if (tokenAtual.type == TOKEN_OP_REL ||
-        (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "MOD") == 0)) {
+
+    if (tokenAtual.type == TOKEN_OP_REL) {
+        switch (tokenAtual.attribute.op_rel) {
+            case OP_LT:  instrucao = "CMME"; break;
+            case OP_LE:  instrucao = "CMEG"; break;
+            case OP_EQ:  instrucao = "CMIG"; break;
+            case OP_GT:  instrucao = "CMMA"; break;
+            case OP_GE:  instrucao = "CMAG"; break;
+            case OP_DIF: instrucao = "CMDG"; break;
+        }
+        nextToken();
+    } else if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "MOD") == 0) {
         nextToken();
     } else {
         erroSintatico("Esperado operador relacional ou 'MOD'.");
     }
+
     operandoSimples();
+
+    if (instrucao != NULL) {
+        geradorCodigoIntermediario(instrucao, NULL);
+    }
 }
 
 // Repeticao_enquanto: enquanto ( id operadorRelacional inteiro ) ...
@@ -1080,18 +1123,21 @@ void variavel() {
 // [X] atribuicao -> variavel '<-' expressao
 // TODO - Semantico-TipoAtribuicao (prioridade): o enunciado exige tipos compativeis em uma mesma expressao; tratar a atribuicao como caso dessa regra. Hoje nao ha checagem de tipo (a: inteiro recebe "texto" sem erro). Comparar o tipo da expressao com tipoSemantico da variavel (inteiro recebe inteiro; real aceita inteiro/real; caractere; logico) e usar erroSemantico em caso de incompatibilidade.
 // TODO - CodigoMepa-Atribuicao (prioridade): o ARMZ ja sai com o NOME da variavel (ARMZ a), como pede o enunciado, mas o valor da expressao ainda nao e empilhado antes (ver CodigoMepa-Operando). O InterprMEPA-2.0 do zip rejeitou esse formato com syntax error (ele espera ARMZ 0, 1): confirmar o formato aceito (ver CodigoMepa-Formato). Em atribuicao a elemento de vetor usar ARMI.
-void atribuicao() {
-    char var_atual[256];
-    strcpy(var_atual, lexemaAtual); //guarda o onme da variavel por causa do greador de código
-    // a variavel ja foi consumida por comando() (atribuicao e chamada comecam com id)
-    // so aceita o token de atribuicao <-
+void atribuicao(TNo *destino) {
     if (tokenAtual.type == TOKEN_OP_ATRIBUTION) {
         nextToken(); // consome '<-'
     } else {
         erroSintatico("Operador de atribuicao '<-' esperado.");
     }
+
     expressao();
-    geradorCodigoIntermediario("ARMZ", var_atual); //armazena o valor 
+
+    // Armazena o valor no endereco da variavel global
+    if (destino->endereco >= 0) {
+        char argumento[32];
+        snprintf(argumento, sizeof(argumento), "0, %d", destino->endereco);
+        geradorCodigoIntermediario("ARMZ", argumento);
+    }
 }
 
 // [X] leitura -> leia '(' variavel ')'
@@ -1128,8 +1174,9 @@ void leitura() {
 // [X] escrita -> (escreva | escreval) '(' expressao (',' expressao)* ')'
 // TODO - CodigoMepa-Escrita (prioridade): o IMPR e emitido sem antes empilhar o valor (expressao() nao gera CRVL/CRCT). Alem disso, escreva e escreval sao tratados igual; decidir como representar a quebra de linha do escreval no MEPA e como imprimir cadeias de texto.
 void escrita() {
-    if (tokenAtual.type == TOKEN_KEYWORD && 
-       (strcmp(lexemaAtual, "escreva") == 0 || strcmp(lexemaAtual, "escreval") == 0)) {
+    if (tokenAtual.type == TOKEN_KEYWORD &&
+        (strcmp(lexemaAtual, "escreva") == 0 ||
+         strcmp(lexemaAtual, "escreval") == 0)) {
         nextToken(); // consome 'escreva' ou 'escreval'
     } else {
         erroSintatico("Esperado 'escreva' ou 'escreval'.");
@@ -1141,14 +1188,20 @@ void escrita() {
         erroSintatico("Esperado '(' em comando de escrita.");
     }
 
-    expressao();
-    geradorCodigoIntermediario("IMPR", NULL);//escrita
-
-    while (ehDelimitador(virgula)) {
-        nextToken(); // consome ','
+    do {
+        bool ehTexto = tokenAtual.textoEntreAspas;
         expressao();
-        geradorCodigoIntermediario("IMPR", NULL);//escrita
-    }
+
+        // Gera IMPR para os valores que o interpretador pode imprimir
+        if (!ehTexto) {
+            geradorCodigoIntermediario("IMPR", NULL);
+        }
+
+        if (!ehDelimitador(virgula)) {
+            break;
+        }
+        nextToken(); // consome ','
+    } while (true);
 
     if (ehDelimitador(fechaParenteses)) {
         nextToken(); // consome ')'
@@ -1197,12 +1250,12 @@ void condicional() {
 
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "senao") == 0) {
         geradorCodigoIntermediario("DSVS", rot2); //desvia sempre
-        geradorCodigoIntermediario(rot1, NULL);//marca o rotulo 
+        geradorCodigoIntermediario(rot1, ": NADA");//marca o rotulo 
         nextToken(); // consome 'senao'
         codigo();    // Bloco de comandos no ramo 'senao'
-        geradorCodigoIntermediario(rot2, NULL);//marca o rotulo
+        geradorCodigoIntermediario(rot2, ": NADA");//marca o rotulo
     }else {
-        geradorCodigoIntermediario(rot1, NULL); //marca o rotulo se não tem
+        geradorCodigoIntermediario(rot1, ": NADA"); //marca o rotulo se não tem
     }
 
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "fimse") == 0) {
@@ -1222,6 +1275,14 @@ void repeticaoPara() {
         erroSintatico("Esperado 'para'.");
     }
 
+    if (tokenAtual.type != TOKEN_ID) {
+        erroSintatico("Esperado identificador no laco 'para'.");
+    }
+
+    TNo *controle = tokenAtual.attribute.table_index;
+    verificarVariavelDeclarada(lexemaAtual);
+    registrarUsoDeVariavel();
+
     casaToken(TOKEN_ID);
 
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "de") == 0) {
@@ -1229,6 +1290,8 @@ void repeticaoPara() {
     } else {
         erroSintatico("Esperado 'de' no laco 'para'.");
     }
+
+    int inicio = tokenAtual.type == TOKEN_NUM_INT ? tokenAtual.attribute.int_value : 0;
 
     casaToken(TOKEN_NUM_INT); // para id de inteiro ate inteiro
 
@@ -1238,10 +1301,16 @@ void repeticaoPara() {
         erroSintatico("Esperado 'ate' no laco 'para'.");
     }
 
+    int limite = tokenAtual.type == TOKEN_NUM_INT ? tokenAtual.attribute.int_value : 0;
+    int passo = 1;
+
     casaToken(TOKEN_NUM_INT);
 
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "passo") == 0) {
         nextToken(); // consome 'passo'
+        if (tokenAtual.type == TOKEN_NUM_INT) {
+            passo = tokenAtual.attribute.int_value;
+        }
         casaToken(TOKEN_NUM_INT); // passo: 'passo' inteiro
     }
 
@@ -1251,7 +1320,41 @@ void repeticaoPara() {
         erroSintatico("Esperado 'faca' no laco 'para'.");
     }
 
-    codigo();
+    if (passo == 0) {
+        erroSemantico("O passo do laco 'para' nao pode ser zero.");
+    }
+    if (controle->endereco < 0) {
+        erroSemantico("Variavel de controle do 'para' sem endereco MEPA.");
+    }
+
+    char endereco[32], valor[32], rotInicio[20], rotFim[20];
+    snprintf(endereco, sizeof(endereco), "0, %d", controle->endereco);
+    snprintf(rotInicio, sizeof(rotInicio), "R%d", proximo_rotulo());
+    snprintf(rotFim, sizeof(rotFim), "R%d", proximo_rotulo());
+
+    // Inicializa a variavel de controle
+    snprintf(valor, sizeof(valor), "%d", inicio);
+    geradorCodigoIntermediario("CRCT", valor);
+    geradorCodigoIntermediario("ARMZ", endereco);
+
+    // Testa se a variavel ainda esta dentro do limite
+    geradorCodigoIntermediario(rotInicio, ": NADA");
+    geradorCodigoIntermediario("CRVL", endereco);
+    snprintf(valor, sizeof(valor), "%d", limite);
+    geradorCodigoIntermediario("CRCT", valor);
+    geradorCodigoIntermediario("CMEG", NULL);
+    geradorCodigoIntermediario("DSVF", rotFim);
+
+    codigo(); // Corpo do laco
+
+    // Incrementa a variavel e volta ao teste
+    geradorCodigoIntermediario("CRVL", endereco);
+    snprintf(valor, sizeof(valor), "%d", passo);
+    geradorCodigoIntermediario("CRCT", valor);
+    geradorCodigoIntermediario("SOMA", NULL);
+    geradorCodigoIntermediario("ARMZ", endereco);
+    geradorCodigoIntermediario("DSVS", rotInicio);
+    geradorCodigoIntermediario(rotFim, ": NADA");
 
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "fimpara") == 0) {
         nextToken(); // consome 'fimpara'
@@ -1306,8 +1409,10 @@ void repeticaoEnquanto() {
 
 // [X] retorno -> retorne expressao
 // TODO - CodigoMepa-Retorno: retorne nao gera codigo. Avaliar a expressao, armazenar o valor no endereco de retorno da funcao (ARMZ com deslocamento negativo) e emitir o desvio para o fim da rotina (RTPR).
-// TODO - Semantico-RetornoFuncao: a professora nao conseguiu testar. Conferir as expressoes aceitas por retorne e o tipo retornado em relacao ao tipo declarado da funcao.
+// TODO [X]- Semantico-RetornoFuncao: a professora nao conseguiu testar. Conferir as expressoes aceitas por retorne e o tipo retornado em relacao ao tipo declarado da funcao.
 void retorno() {
+    char tipoExpressao[15];
+
     if (tokenAtual.type == TOKEN_KEYWORD && strcmp(lexemaAtual, "retorne") == 0) {
         nextToken(); // consome 'retorne'
     } else {
@@ -1316,13 +1421,54 @@ void retorno() {
 
     // Retorne: logico | id operacaoAritmetica id
     if (tokenAtual.type == TOKEN_BOOLEANO) {
+        strcpy(tipoExpressao, "logico");
         nextToken();
-    } else {
+    } else if (tokenAtual.type == TOKEN_ID) {
+        TNo *simboloEsquerdo = tokenAtual.attribute.table_index;
+        char tipoEsquerdo[15];
+
         registrarUsoDeVariavel();
+        verificarVariavelDeclarada(lexemaAtual);
+        strcpy(tipoEsquerdo, simboloEsquerdo->tipoSemantico);
         casaToken(TOKEN_ID);
+
         operacaoAritmetica();
+
+        if (tokenAtual.type != TOKEN_ID) {
+            erroSintatico("Esperado identificador apos operador aritmetico no retorno.");
+        }
+
+        TNo *simboloDireito = tokenAtual.attribute.table_index;
+        char tipoDireito[15];
+
         registrarUsoDeVariavel();
+        verificarVariavelDeclarada(lexemaAtual);
+        strcpy(tipoDireito, simboloDireito->tipoSemantico);
         casaToken(TOKEN_ID);
+
+        if ((strcmp(tipoEsquerdo, "inteiro") != 0 && strcmp(tipoEsquerdo, "real") != 0) ||
+            (strcmp(tipoDireito, "inteiro") != 0 && strcmp(tipoDireito, "real") != 0)) {
+            erroSemantico("O retorno da funcao usa uma operacao aritmetica com operandos nao numericos.");
+        }
+
+        if (strcmp(tipoEsquerdo, "real") == 0 || strcmp(tipoDireito, "real") == 0) {
+            strcpy(tipoExpressao, "real");
+        } else {
+            strcpy(tipoExpressao, "inteiro");
+        }
+    } else {
+        erroSintatico("Esperado valor logico ou expressao aritmetica no retorno.");
+    }
+
+    // Permite retornar inteiro em funcao declarada como real
+    if (strcmp(tipoRetornoFuncaoAtual, tipoExpressao) != 0 &&
+        !(strcmp(tipoRetornoFuncaoAtual, "real") == 0 &&
+          strcmp(tipoExpressao, "inteiro") == 0)) {
+        char mensagem[160];
+        snprintf(mensagem, sizeof(mensagem),
+                 "Funcao declarada para retornar '%s', mas recebeu expressao do tipo '%s'.",
+                 tipoRetornoFuncaoAtual, tipoExpressao);
+        erroSemantico(mensagem);
     }
 }
 
@@ -1352,7 +1498,7 @@ void comando() {
         variavel();
 
         if (tokenAtual.type == TOKEN_OP_ATRIBUTION) {
-            atribuicao();
+            atribuicao(rotina);
         } else if (ehDelimitador(abreParenteses)) {
             chamadaResto(rotina);
         } else if (rotina->ehProcedimento) {
@@ -1620,6 +1766,7 @@ void funcao() {
     // doisPontos para o tipo de retorno
     if (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == doisPontos) {
         consumir(TOKEN_DELIMITADORES);
+        strcpy(tipoRetornoFuncaoAtual, lexemaAtual); // Guarda o tipo declarado pela função
         tipo(); // Tipo de retorno da função
     } else {
         erroSintatico("Esperado ':' indicando o tipo de retorno da funcao.");
@@ -1687,6 +1834,13 @@ void algoritmo() {
         }
     }
 
+    // Reserva espaco para as variaveis do bloco var
+    if (enderecoAtual > 0) {
+        char argumento[32];
+        snprintf(argumento, sizeof(argumento), "%d", enderecoAtual);
+        geradorCodigoIntermediario("AMEM", argumento);
+    }
+
     declaracoesRotinas();
 
     // 4. Bloco inicio
@@ -1711,6 +1865,11 @@ void algoritmo() {
 void idLista() {
     // Reconhece o primeiro identificador
     if (tokenAtual.type == TOKEN_ID) {
+        // Atribui o endereco na ordem das declaracoes do bloco var
+        TNo *simbolo = tokenAtual.attribute.table_index;
+        if (simbolo->endereco == -1) {
+            simbolo->endereco = enderecoAtual++;
+        }
         registrarIdsParaDeclaracao(tokenAtual, lexemaAtual); // Validação Semântica
         nextToken();
     } else {
@@ -1721,6 +1880,11 @@ void idLista() {
     while (tokenAtual.type == TOKEN_DELIMITADORES && tokenAtual.attribute.delimitadores == virgula) {
         nextToken(); // consome ','
         if (tokenAtual.type == TOKEN_ID) {
+            // Atribui o endereco na ordem das declaracoes do bloco var
+            TNo *simbolo = tokenAtual.attribute.table_index;
+            if (simbolo->endereco == -1) {
+                simbolo->endereco = enderecoAtual++;
+            }
             registrarIdsParaDeclaracao(tokenAtual, lexemaAtual); // Validação Semântica
             nextToken(); // consome o próximo ID
         } else {
