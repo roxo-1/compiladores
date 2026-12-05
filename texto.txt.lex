@@ -48,10 +48,10 @@
 11# PALAVRA_RESERVADA | 9
 
 === TABELA DE SIMBOLOS ===
-Linha: 0 | ID: CalculadoraBasica |  Endereço: 0 |  Tipo: ID
-Linha: 1 | ID: n1 |  Endereço: 1 |  Tipo: ID
-Linha: 2 | ID: n2 |  Endereço: 2 |  Tipo: ID
-Linha: 3 | ID: Soma:  |  Endereço: 3 |  Tipo: ID
-Linha: 4 | ID: Multiplicação:  |  Endereço: 4 |  Tipo: ID
-Linha: 5 | ID: Divisão real (/):  |  Endereço: 5 |  Tipo: ID
-Linha: 6 | ID: Divisão inteira (\) |  Endereço: 6 |  Tipo: ID
+Linha: 0 | ID: CalculadoraBasica |  Endereço: -1 |  Tipo: ID
+Linha: 1 | ID: n1 |  Endereço: 0 |  Tipo: ID
+Linha: 2 | ID: n2 |  Endereço: 1 |  Tipo: ID
+Linha: 3 | ID: Soma:  |  Endereço: -1 |  Tipo: ID
+Linha: 4 | ID: Multiplicação:  |  Endereço: -1 |  Tipo: ID
+Linha: 5 | ID: Divisão real (/):  |  Endereço: -1 |  Tipo: ID
+Linha: 6 | ID: Divisão inteira (\) |  Endereço: -1 |  Tipo: ID

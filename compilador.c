@@ -159,7 +159,7 @@ int ehDelimitador(Delimitadores d);
 void operandoSimples();
 void condicaoSe();
 void condicaoEnquanto();
-void chamadaResto();
+void chamadaResto(TNo *rotina);
 void declaracoesRotinas();
 void imprimirTabelaSimbolos(FILE *saida);
 bool estaNaTabela(const char *lexema);
